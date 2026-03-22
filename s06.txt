@@ -1,0 +1,211 @@
+----------
+ЗАДАНИЕ 1)
+----------
+
+Что касается грануляции выберем |grain = продажи одного товара в одном магазине за один день|
+
+---
+Реляционная схема
+
+CREATE TABLE Brand (
+    brand_id      INTEGER PRIMARY KEY,
+    brand_name    VARCHAR(100) NOT NULL UNIQUE
+);
+
+CREATE TABLE Product (
+    product_id      INTEGER PRIMARY KEY,
+    product_name    VARCHAR(200) NOT NULL,
+    brand_id        INTEGER NOT NULL,
+    FOREIGN KEY (brand_id) REFERENCES Brand(brand_id)
+);
+
+CREATE TABLE Country (
+    country_id      INTEGER PRIMARY KEY,
+    country_name    VARCHAR(100) NOT NULL UNIQUE
+);
+
+CREATE TABLE Province (
+    province_id      INTEGER PRIMARY KEY,
+    province_name    VARCHAR(100) NOT NULL,
+    country_id       INTEGER NOT NULL,
+    FOREIGN KEY (country_id) REFERENCES Country(country_id),
+    UNIQUE (province_name, country_id)
+);
+
+CREATE TABLE Store (
+    store_id         INTEGER PRIMARY KEY,
+    store_name       VARCHAR(200) NOT NULL,
+    province_id      INTEGER NOT NULL,
+    FOREIGN KEY (province_id) REFERENCES Province(province_id)
+);
+
+CREATE TABLE Time_Dim (
+    date_id          DATE PRIMARY KEY,
+    day_of_week      VARCHAR(10) NOT NULL,
+    month_num        INTEGER NOT NULL,
+    quarter_num      INTEGER NOT NULL,
+    semester_num     INTEGER NOT NULL,
+    year_num         INTEGER NOT NULL
+);
+---
+Иерархия
+product -> brand
+store -> province -> country
+Time_Dim: год -> семестр -> квартал -> месяц -> день недели
+
+---
+SQL 1999
+---
+SELECT
+    b.brand_name,
+    p.product_name,
+
+    c.country_name,
+    pr.province_name,
+    s.store_name,
+
+    t.year_num,
+    t.semester_num,
+    t.quarter_num,
+    t.month_num,
+    t.day_of_week,
+
+    SUM(f.sales_amount) AS total_sales,
+    COUNT(*) AS sales_count,
+    SUM(f.sales_amount) / NULLIF(COUNT(*), 0) AS avg_sales
+
+FROM Sales_Fact f
+JOIN Product  p  ON f.product_id = p.product_id
+JOIN Brand    b  ON p.brand_id = b.brand_id
+JOIN Store    s  ON f.store_id = s.store_id
+JOIN Province pr ON s.province_id = pr.province_id
+JOIN Country  c  ON pr.country_id = c.country_id
+JOIN Time_Dim t  ON f.date_id = t.date_id
+
+GROUP BY
+    ROLLUP (b.brand_name, p.product_name),
+    ROLLUP (c.country_name, pr.province_name, s.store_name),
+    GROUPING SETS (
+        (t.year_num, t.month_num),
+        (t.year_num, t.quarter_num),
+        (t.year_num, t.semester_num),
+        (t.year_num),
+        (t.day_of_week),
+        ()
+    );
+---
+Обработка нескольких МЕР
+
+total_sales - SUM(f.sales_amount)
+avg_sales - SUM(f.sales_amount) / COUNT(*)
+
+Среднее значение не является аддитивной мерой, поэтому его нельзя корректно получать как среднее от уже посчитанных средних.
+Надо хранить или вычислять:
+- SUM(sales_amount)
+- COUNT(*)
+и выводить:
+- AVG = SUM / COUNT
+---
+Обработка ИЕРАРХИЙ - выбрано иерархически корректное решение через ROLLUP и GROUPING SETS
+
+
+----------
+ЗАДАНИЕ 2)
+----------
+
+*ПОДПУНКТ A [i]
+
+Product × Month × Store -> 5 × 12 × 3 = 180
+
+*ПОДПУНКТ A [ii]
+
+Добавлем ALL и становится
+
+для Product: 5+1=6
+для Month: 12+1=13
+для Store: 3+1=4
+
+6 × 13 × 4 = 312
+
+*ПОДПУНКТ B [i]
+Надо посчитать число различных непустых комбинаций в каждом cuboid.
+
+- в таблице из условия 8 исходных строк
+- уникальные пары без Store (Product,Month): 6
+- уникальные пары без Month (Product,Store): 7
+- уникальные пары без Product (Month,Store): 6
+- только Product (Product): 5
+- только Month (Month): 2
+- только Store (Store): 3
+- итог один: 1
+
+8 + 6 + 7 + 6 + 5 + 2 + 3 + 1 = 38
+
+----------
+ЗАДАНИЕ 3)
+----------
+*ПОДПУНКТ А
+
+Дано:
+- 100 продуктов
+- 3 года данных
+- 1095 дней
+- 157 недель
+- для каждой пары (product, date) есть запись
+
+Считаем колиество уровней для измерения
+(Product + ALL) × (Date + Month + Week + Year + ALL) = 2 × 5 = 10
+
+Для каждого из 10ти:
+
+(P, D) 100 × 1095 = 109500
+(P, M) 100×36=3600
+(P, W) 100×157=15700
+(P, Y) 100×3=300
+(P, *) 100×1=100
+(*, D) 1×1095=1095
+(*, M) 1×36=36
+(*, W) 1×157=157
+(*, Y) 1×3=3
+(*, *) 1 
+
+*ПОДПУНКТ B
+Описание жадного алгоритма - на каждом шаге выбираем тот view, который максимально уменьшает стоимость вычисления других views.
+ШАГ 1.
+Есть
+(P,D) размера 109500
+(*,*) размера 1
+
+Кандидаты:
+для (P,M) улучшение (P,M) (P,Y) (P,*) (*,M) (*,Y) = 5 шт
+5 × (109500−3600) = 529500 
+
+для (*,D) улучшение (*,D) (*,M) (*,W) (*,Y) = 4 шт
+4 × (109500−1095) = 433620 
+
+и оставльные будут давать все меньше и меньше
+(P,W): 3×(109500−15700)=281400
+(P,Y): 3×(109500−300)=327600
+(*,M): 2×(109500−36)=218928
+(*,W): 109500−157=109343
+(P,*): 109500−100=109400
+(*,Y): 109500−3=109497
+
+Первый шаг - выбор кандидата (P,M)
+
+ШАГ 2.
+Есть
+(P,D) размера 109500
+(P,M) размера 3600
+(*,*) размера 1
+
+Кандидаты:
+для (*,D) улучшение (*,D) (*,W) (*,M) (*,W) = (109500−1095) + (109500−1095) + (3600−1095) + (3600−1095) = 108405 + 108405 + 2505 + 2505 = 221820
+
+для (P,W) улучшение (P,W) (*,W) = (109500−15700) + (109500−15700) = 187600
+
+остальные кандидаты дают еще меньшую выгоду
+
+Второй шаг - выбор кандидата (*,D)
+
+ИТОГО получили 2 views: (P,M) и (*,D) со значениями 529500 + 221820 = 751320. Финальный ответ для жадного алгоритма |751 320|
